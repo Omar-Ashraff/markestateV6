@@ -38,11 +38,49 @@ export const runPipeline = (file, weeks = 8, config = {}) => {
 export const getPipelineStatus = (jobId) => request(`/pipeline/status/${jobId}`)
 export const getPipelineResult = (jobId) => request(`/pipeline/result/${jobId}`)
 
+export const getPipelineHistory = () => request('/pipeline/history')
+
 export const sendChat = (message, context, history, apiKey) =>
   request('/chat', {
     method: 'POST',
     body: JSON.stringify({ message, context, history, api_key: apiKey }),
   })
+
+export function streamChat(message, context, history, apiKey, onChunk, onDone, onError) {
+  const BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
+  const token = localStorage.getItem('mk_token')
+  fetch(`${BASE_URL}/chat`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ message, context, history, api_key: apiKey }),
+  }).then(res => {
+    if (!res.ok) return res.json().then(e => { throw new Error(e.detail || `Error ${res.status}`) })
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    function pump() {
+      reader.read().then(({ done, value }) => {
+        if (done) { onDone(); return }
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop()
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue
+          try {
+            const data = JSON.parse(line.slice(6))
+            if (data.done) { onDone(); return }
+            if (data.text) onChunk(data.text)
+          } catch { /* partial */ }
+        }
+        pump()
+      }).catch(onError)
+    }
+    pump()
+  }).catch(onError)
+}
 
 export async function downloadReport(jobId) {
   const res = await fetch(`${BASE_URL}/pipeline/report/${jobId}`, { headers: authHeaders() })
@@ -74,6 +112,7 @@ export const adminCreateCompany = (data)   => request('/admin/companies', { meth
 export const adminAssignModerator  = (d)   => request('/admin/assign-moderator', { method: 'POST', body: JSON.stringify(d) })
 export const adminRemoveAssignment = (mid, cid) => request(`/admin/assign-moderator/${mid}/${cid}`, { method: 'DELETE' })
 export const adminAPIUsage      = ()       => request('/admin/api-usage')
+export const adminHealth        = ()       => request('/health/detailed')
 
 // ── Moderator ──────────────────────────────────────────────────────────────────
 
@@ -87,3 +126,8 @@ export const repUsers      = ()      => request('/rep/company/users')
 export const repInviteUser = (data)  => request('/rep/company/users', { method: 'POST',  body: JSON.stringify(data) })
 export const repToggleUser = (id)    => request(`/rep/company/users/${id}/toggle`, { method: 'PATCH' })
 export const repRemoveUser = (id)    => request(`/rep/company/users/${id}`,        { method: 'DELETE' })
+
+// ── Password reset ─────────────────────────────────────────────────────────────
+
+export const forgotPassword  = (email)                => request('/auth/forgot-password',  { method: 'POST', body: JSON.stringify({ email }) })
+export const resetPassword   = (token, new_password)  => request('/auth/reset-password',   { method: 'POST', body: JSON.stringify({ token, new_password }) })

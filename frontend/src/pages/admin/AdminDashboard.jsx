@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../auth/AuthContext'
 import { useDarkMode } from '../../auth/useDarkMode'
 import { adminStats, adminUsers, adminCreateUser, adminUpdateUser, adminDeleteUser,
-         adminCompanies, adminCreateCompany, adminAssignModerator, adminRemoveAssignment, adminAPIUsage } from '../../api'
+         adminCompanies, adminCreateCompany, adminAssignModerator, adminRemoveAssignment, adminAPIUsage, adminHealth } from '../../api'
 import styles from './AdminDashboard.module.css'
 
 const ROLE_BADGE = {
@@ -205,6 +205,7 @@ export default function AdminDashboard() {
   const [users,     setUsers]     = useState([])
   const [companies, setCompanies] = useState([])
   const [usage,     setUsage]     = useState(null)
+  const [health,    setHealth]    = useState(null)
   const [loading,   setLoading]   = useState(false)
 
   const [userFilter, setUserFilter] = useState('')
@@ -225,6 +226,7 @@ export default function AdminDashboard() {
       }
       if (section === 'companies') setCompanies(await adminCompanies())
       if (section === 'usage')     setUsage(await adminAPIUsage())
+      if (section === 'system')    setHealth(await adminHealth())
       if (section === 'moderators') {
         const [u, c] = await Promise.all([adminUsers(), adminCompanies()])
         setUsers(u)
@@ -239,6 +241,7 @@ export default function AdminDashboard() {
     if (tab === 'users')    load('users')
     if (tab === 'companies') Promise.all([adminCompanies(), adminStats()]).then(([c, s]) => { setCompanies(c); setStats(s); setLoading(false) })
     if (tab === 'usage')    load('usage')
+    if (tab === 'system')   load('system')
     if (tab === 'moderators') load('moderators')
   }, [tab, load])
 
@@ -260,6 +263,7 @@ export default function AdminDashboard() {
     { id: 'companies',  icon: '🏢', label: 'Companies' },
     { id: 'moderators', icon: '🔍', label: 'Moderators' },
     { id: 'usage',      icon: '📊', label: 'API Usage' },
+    { id: 'system',     icon: '⚙', label: 'System' },
   ]
 
   return (
@@ -504,6 +508,110 @@ export default function AdminDashboard() {
                 )}
               </div>
             </div>
+          </>
+        )}
+
+        {/* SYSTEM HEALTH */}
+        {tab === 'system' && (
+          <>
+            <div className={styles.pageHeader}>
+              <h1 className={styles.pageTitle}>System Health</h1>
+              <p className={styles.pageSubtitle}>Live backend status, rate limits, and pipeline metrics</p>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+              <button className={`${styles.btn} ${styles.btnOutline} ${styles.btnSmall}`}
+                onClick={() => load('system')} disabled={loading}>
+                {loading ? 'Refreshing…' : '↻ Refresh'}
+              </button>
+            </div>
+
+            {!health ? (
+              <div className={styles.emptyState}>{loading ? 'Loading…' : 'No data'}</div>
+            ) : (
+              <>
+                {/* Status cards */}
+                <div className={styles.statsGrid} style={{ marginBottom: 24 }}>
+                  {[
+                    {
+                      label: 'Database',
+                      value: health.db === 'ok' ? 'Connected' : 'Error',
+                      color: health.db === 'ok' ? 'var(--badge-active-bg, #d1fae5)' : '#fee2e2',
+                      textColor: health.db === 'ok' ? '#065f46' : '#991b1b',
+                    },
+                    {
+                      label: 'Anthropic API Key',
+                      value: health.api_key === 'configured' ? 'Configured' : 'Missing',
+                      color: health.api_key === 'configured' ? 'var(--badge-active-bg, #d1fae5)' : '#fef3c7',
+                      textColor: health.api_key === 'configured' ? '#065f46' : '#92400e',
+                    },
+                    {
+                      label: 'Active Jobs',
+                      value: health.active_jobs,
+                      color: health.active_jobs > 0 ? '#fef3c7' : 'var(--bg-card)',
+                      textColor: health.active_jobs > 0 ? '#92400e' : 'var(--text-primary)',
+                    },
+                    {
+                      label: 'Jobs in Memory',
+                      value: health.jobs_in_memory,
+                    },
+                  ].map(card => (
+                    <div key={card.label} className={styles.statCard}
+                      style={{ background: card.color, borderColor: 'transparent' }}>
+                      <div className={styles.statLabel}>{card.label}</div>
+                      <div className={styles.statValue} style={{ color: card.textColor, fontSize: 20 }}>
+                        {card.value}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Pipeline & API stats */}
+                <div className={styles.section}>
+                  <div className={styles.sectionHeader}>
+                    <h2 className={styles.sectionTitle}>Pipeline Stats</h2>
+                  </div>
+                  <div className={styles.statsGrid}>
+                    {[
+                      { label: "Today's Runs",   value: health.today_pipeline_runs },
+                      { label: "Today's API Calls", value: health.today_api_calls },
+                      { label: 'Total Runs (All Time)', value: health.total_pipeline_runs },
+                      { label: 'Last Run',        value: health.last_run_at
+                          ? new Date(health.last_run_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })
+                          : '—' },
+                    ].map(s => (
+                      <div key={s.label} className={styles.statCard}>
+                        <div className={styles.statLabel}>{s.label}</div>
+                        <div className={styles.statValue} style={{ fontSize: 18 }}>{s.value}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Rate limit info */}
+                <div className={styles.section}>
+                  <div className={styles.sectionHeader}>
+                    <h2 className={styles.sectionTitle}>Rate Limits</h2>
+                  </div>
+                  <div className={styles.tableWrap}>
+                    <table>
+                      <thead>
+                        <tr><th>Bucket</th><th>Limit / hour</th><th>Active keys (users/IPs)</th></tr>
+                      </thead>
+                      <tbody>
+                        {Object.entries(health.rate_limits || {}).map(([bucket, info]) => (
+                          <tr key={bucket}>
+                            <td style={{ fontWeight: 600, textTransform: 'capitalize' }}>{bucket}</td>
+                            <td>{info.limit_per_hour}</td>
+                            <td>{info.active_keys}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
           </>
         )}
 

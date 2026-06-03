@@ -1,21 +1,10 @@
-import React, { useState, useRef, useEffect } from 'react'
+import React, { useState, useRef, useEffect, useCallback } from 'react'
 import styles from './Demo.module.css'
-import { runPipeline, getPipelineStatus, getPipelineResult, checkHealth, downloadReport } from '../api'
+import { runPipeline, getPipelineResult, getPipelineHistory, checkHealth, downloadReport } from '../api'
 import { SAMPLE_RESULT, exportToCSV } from '../sampleData'
 import ChatPanel from './ChatPanel'
 
-const HISTORY_KEY = 'markestate_run_history'
-const MAX_HISTORY = 5
-
-function saveHistory(result, label) {
-  const prev = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]')
-  const entry = { id: Date.now(), ts: new Date().toISOString(), label, result }
-  localStorage.setItem(HISTORY_KEY, JSON.stringify([entry, ...prev].slice(0, MAX_HISTORY)))
-}
-
-function loadHistory() {
-  return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]')
-}
+const WS_BASE = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/^http/, 'ws')
 
 const STEPS = [
   { key: 'ingestion',  label: 'Ingestion Agent',            icon: '⬆', desc: 'Parse & clean dataset',            eta: 5  },
@@ -52,18 +41,19 @@ export default function Demo({
   setBaselineLabel = () => {},
 }) {
   const [downloading,  setDownloading]  = React.useState(false)
-  const [history,      setHistory]      = useState(() => loadHistory())
+  const [history,      setHistory]      = useState([])
   const [historyOpen,  setHistoryOpen]  = useState(false)
   const fileInputRef = useRef(null)
 
-  // Save to history whenever a real pipeline run completes
+  const refreshHistory = useCallback(() => {
+    getPipelineHistory().then(setHistory).catch(() => {})
+  }, [])
+
+  // Refresh history after a real run completes, and on mount
+  useEffect(() => { refreshHistory() }, [])
   useEffect(() => {
-    if (status === 'done' && result && jobId && jobId !== 'sample-demo') {
-      const label = new Date().toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })
-      saveHistory(result, label)
-      setHistory(loadHistory())
-    }
-  }, [status, result])
+    if (status === 'done' && jobId && jobId !== 'sample-demo') refreshHistory()
+  }, [status, jobId])
 
   const pingBackend = async () => {
     try { await checkHealth(); setBackendStatus('ok') }
@@ -82,31 +72,38 @@ export default function Demo({
     if (f) handleFile(f)
   }
 
-  const startPolling = (id) => {
-    pollRef.current = setInterval(async () => {
-      try {
-        const data = await getPipelineStatus(id)
-        setCurrentStepIdx(data.current_step ?? -1)
-        if (data.step_key && data.step_message) {
-          setStepMessages(prev => ({ ...prev, [data.step_key]: data.step_message }))
-        }
-        if (data.status === 'completed') {
-          clearInterval(pollRef.current)
+  const startWebSocket = (id) => {
+    const ws = new WebSocket(`${WS_BASE}/ws/pipeline/${id}`)
+    pollRef.current = ws
+
+    ws.onmessage = async (evt) => {
+      const data = JSON.parse(evt.data)
+      setCurrentStepIdx(data.current_step ?? -1)
+      if (data.step_key && data.step_message) {
+        setStepMessages(prev => ({ ...prev, [data.step_key]: data.step_message }))
+      }
+      if (data.status === 'completed') {
+        ws.close()
+        try {
           const res = await getPipelineResult(id)
           setResult(res)
           setStatus('done')
           setCurrentStepIdx(STEPS.length - 1)
-        } else if (data.status === 'failed') {
-          clearInterval(pollRef.current)
-          setError(data.message || 'Pipeline failed. Check backend logs.')
-          setStatus('error')
+        } catch (err) {
+          setError(err.message); setStatus('error')
         }
-      } catch (err) {
-        clearInterval(pollRef.current)
-        setError(err.message)
+      } else if (data.status === 'failed') {
+        ws.close()
+        setError(data.message || 'Pipeline failed. Check backend logs.')
         setStatus('error')
       }
-    }, 2000)
+    }
+
+    ws.onerror = () => {
+      ws.close()
+      setError('Lost connection to backend.')
+      setStatus('error')
+    }
   }
 
   const handleRun = async () => {
@@ -117,7 +114,7 @@ export default function Demo({
       const { job_id } = await runPipeline(file, weeks, agentConfig)
       setJobId(job_id)
       setStatus('running')
-      startPolling(job_id)
+      startWebSocket(job_id)
     } catch (err) {
       setError(err.message)
       setStatus('error')
@@ -125,7 +122,7 @@ export default function Demo({
   }
 
   const handleReset = () => {
-    clearInterval(pollRef.current)
+    if (pollRef.current?.close) pollRef.current.close()
     setFile(null); setJobId(null); setStatus('idle')
     setCurrentStepIdx(-1); setStepMessages({}); setResult(null); setError(null)
     setInspectedStep(null)
@@ -133,7 +130,7 @@ export default function Demo({
   }
 
   const handleSampleDemo = () => {
-    clearInterval(pollRef.current)
+    if (pollRef.current?.close) pollRef.current.close()
     setFile(null); setJobId('sample-demo'); setError(null)
     setCurrentStepIdx(STEPS.length - 1)
     setStepMessages({
@@ -363,27 +360,32 @@ export default function Demo({
             {historyOpen && (
               <div className={styles.historyList}>
                 {history.map(h => (
-                  <div key={h.id} className={styles.historyItem}>
+                  <div key={h.job_id} className={styles.historyItem}>
                     <div className={styles.historyMeta}>
-                      <span className={styles.historyTs}>{h.label || h.ts}</span>
-                      <span className={styles.historySegs}>{h.result?.clusters?.length ?? '?'} segments · {h.result?.personas?.length ?? '?'} personas</span>
+                      <span className={styles.historyTs}>
+                        {h.created_at ? new Date(h.created_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : h.job_id}
+                      </span>
+                      <span className={styles.historySegs}>{h.filename || 'pipeline'} · {h.weeks}w</span>
                     </div>
                     <button
                       className={styles.historyRestore}
-                      onClick={() => {
-                        setResult(h.result)
-                        setStatus('done')
-                        setCurrentStepIdx(STEPS.length - 1)
-                        setHistoryOpen(false)
+                      onClick={async () => {
+                        try {
+                          const res = await getPipelineResult(h.job_id)
+                          setResult(res)
+                          setJobId(h.job_id)
+                          setStatus('done')
+                          setCurrentStepIdx(STEPS.length - 1)
+                          setHistoryOpen(false)
+                        } catch (e) {
+                          alert('Could not restore: ' + e.message)
+                        }
                       }}
                     >
                       Restore
                     </button>
                   </div>
                 ))}
-                <button className={styles.historyClear} onClick={() => { localStorage.removeItem(HISTORY_KEY); setHistory([]) }}>
-                  Clear history
-                </button>
               </div>
             )}
           </div>

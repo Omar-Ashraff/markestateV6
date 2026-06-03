@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { sendChat } from '../api'
+import { streamChat } from '../api'
 import styles from './ChatPanel.module.css'
 
 const STORAGE_KEY = 'markestate_api_key'
@@ -32,7 +32,7 @@ export default function ChatPanel({ context }) {
     setApiKey('')
   }
 
-  const send = async () => {
+  const send = () => {
     const text = input.trim()
     if (!text || loading) return
 
@@ -40,19 +40,27 @@ export default function ChatPanel({ context }) {
       .filter(m => m.role !== 'assistant' || messages.indexOf(m) > 0)
       .map(m => ({ role: m.role, content: m.content }))
 
-    const next = [...messages, { role: 'user', content: text }]
-    setMessages(next)
+    setMessages(prev => [...prev, { role: 'user', content: text }, { role: 'assistant', content: '' }])
     setInput('')
     setLoading(true)
 
-    try {
-      const { reply } = await sendChat(text, context, history, apiKey)
-      setMessages(prev => [...prev, { role: 'assistant', content: reply }])
-    } catch (err) {
-      setMessages(prev => [...prev, { role: 'assistant', content: `Error: ${err.message}` }])
-    } finally {
-      setLoading(false)
-    }
+    streamChat(
+      text, context, history, apiKey,
+      (chunk) => setMessages(prev => {
+        const next = [...prev]
+        next[next.length - 1] = { role: 'assistant', content: next[next.length - 1].content + chunk }
+        return next
+      }),
+      () => setLoading(false),
+      (err) => {
+        setMessages(prev => {
+          const next = [...prev]
+          next[next.length - 1] = { role: 'assistant', content: `Error: ${err.message}` }
+          return next
+        })
+        setLoading(false)
+      },
+    )
   }
 
   return (

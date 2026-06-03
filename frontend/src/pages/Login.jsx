@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { loginUser } from '../api'
 import styles from './Login.module.css'
@@ -77,6 +77,12 @@ export default function Login() {
           <button className={styles.btn} type="submit" disabled={loading}>
             {loading ? 'Signing in…' : 'Sign In →'}
           </button>
+
+          <div style={{ textAlign: 'right', marginTop: 8 }}>
+            <Link to="/forgot-password" style={{ fontSize: 12, color: 'var(--accent)' }}>
+              Forgot password?
+            </Link>
+          </div>
         </form>
 
         <div className={styles.hint}>

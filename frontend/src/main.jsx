@@ -4,6 +4,8 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import App from './App.jsx'
 import Login from './pages/Login.jsx'
+import ForgotPassword from './pages/ForgotPassword.jsx'
+import ResetPassword from './pages/ResetPassword.jsx'
 import AdminDashboard from './pages/admin/AdminDashboard.jsx'
 import ModeratorDashboard from './pages/moderator/ModeratorDashboard.jsx'
 import RepDashboard from './pages/rep/RepDashboard.jsx'
@@ -41,6 +43,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password"  element={<ResetPassword />} />
 
           <Route path="/admin" element={
             <RequireRole roles={['main_admin', 'admin']}>

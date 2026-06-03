@@ -67,6 +67,9 @@ def update_user(user_id: int, body: UpdateUserRequest, db: Session = Depends(get
         user.is_active = body.is_active
     if body.company_id is not None:
         user.company_id = body.company_id
+    if body.password is not None:
+        user.password_hash  = hash_password(body.password)
+        user.token_version  = (user.token_version or 0) + 1  # invalidate existing sessions
     db.commit()
     return {"message": "Updated"}
 
